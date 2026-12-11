@@ -9,7 +9,7 @@ mkdirSync('app/3d', { recursive: true });
 mkdirSync('app/ui', { recursive: true });
 await build({
   entryPoints: ['src3d/engine-bay.js'], bundle: true, format: 'esm', minify: true, target: 'es2020',
-  outfile: 'app/3d/engine-bay.js', legalComments: 'none', logLevel: 'warning',
+  outfile: 'app/3d/engine-bay.js', legalComments: 'eof', logLevel: 'warning',
 });
 const banner = (f) => `/* Generated from caylor-ui/${f} (caylor-ui ${readFileSync('caylor-ui/VERSION', 'utf8').trim()}). Edit the source, then npm run build. */\n`;
 writeFileSync('app/ui/caylor-ui.css', banner('tokens.css + base.css') + readFileSync('caylor-ui/tokens.css', 'utf8') + '\n' + readFileSync('caylor-ui/base.css', 'utf8'));

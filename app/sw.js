@@ -1,7 +1,7 @@
 // Car Doctor service worker: network first, cache fallback, so you get
 // updates when online and the app still works offline.
 // Bump VERSION whenever app files change so old caches get cleared.
-const VERSION = "v20";
+const VERSION = "v21";
 const CACHE = "car-doctor-" + VERSION;
 // The 3D engine bay (3d/engine-bay.js) is not precached: weak phones never use it, and it is cached
 // the first time it loads. Offline before that, the flat drawing is shown instead.
