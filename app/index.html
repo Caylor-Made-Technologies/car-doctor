@@ -178,7 +178,7 @@
         </div>
         <button id="undoRestore" class="linklike" type="button" hidden>Undo the last restore</button>
         <p id="backupStatus" class="hint" role="status"></p>
-        <p class="fineprint">The file stays wherever you put it (Files, iCloud Drive, Google Drive or email). It's never sent to us.</p>
+        <p class="fineprint">The file stays wherever you put it (Files, iCloud Drive, Google Drive or email) and is never sent to us. Anyone with the file can read it, so keep it somewhere private.</p>
       </div>
 
       <h2 class="section-title">Privacy &amp; terms</h2>
@@ -187,7 +187,7 @@
         <p>"Find a mechanic" only uses your location if you tap "Use my location". It stays on this phone and is only put into the map link; Apple or Google receives it when you open their map. It's never saved.</p>
         <p>"Look up" by VIN reads the year (and usually the make) right on this phone. To fill in the model and engine, the VIN is sent to the U.S. government's free vehicle decoder (NHTSA, vpic.nhtsa.dot.gov). Nothing else is sent, and the VIN isn't saved.</p>
         <p>Reminders you add to your calendar go to your phone's Calendar app. If you pick "Google Calendar", the reminder's title and date are sent to Google so it can create the event; nothing else is.</p>
-        <p>A backup file or a "Show my mechanic" note is only made when you tap it, and it goes only where you choose to save or share it.</p>
+        <p>A backup file or a "Note for the mechanic" is only made when you tap it, and it goes only where you choose to save or share it.</p>
         <p>Delete it any time with the button below, or by clearing this site's data in your browser settings.</p>
         <p><strong>Guidance only.</strong> Car Doctor suggests likely causes from what you type. It can be wrong and is not a professional inspection or repair advice. If something feels unsafe (brakes, steering, overheating, fuel or exhaust smells), don't drive it and have a qualified mechanic check it. Use jack stands, chock the wheels, and let the engine cool before working on it. The app is free, provided as-is, and meant for adults; it isn't directed at children under 13.</p>
         <p class="hint">Made by Caylor Made Technologies · Hereford, TX 79045 · <a href="mailto:jonathoncaylor2@gmail.com">jonathoncaylor2@gmail.com</a> · <a href="https://caylor-made-technologies.pages.dev" rel="noopener">caylor-made-technologies.pages.dev</a></p>
@@ -237,7 +237,8 @@
         <label class="full">What was done <textarea class="input" name="note" rows="2" maxlength="500" required placeholder="Replaced front pads and rotors"></textarea></label>
         <button class="btn primary full" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add entry</button>
       </form>
-      <ul id="logList" class="log-list" aria-label="Repair log entries"></ul>
+      <ul id="logList" class="log-list" aria-label="Repair log entries" tabindex="-1"></ul>
+      <div id="backupNudge"></div>
     </section>
   </main>
 
@@ -275,7 +276,7 @@
     </div>
   </dialog>
 
-  <!-- Show my mechanic: a note to text or show at the shop (filled in by app.js) -->
+  <!-- Note for the mechanic: a note to text or show at the shop (filled in by app.js) -->
   <dialog id="mechanicSheet" class="sheet" aria-labelledby="mechanicTitle">
     <div class="sheet-inner">
       <button class="icon-btn bare sheet-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
@@ -290,6 +291,9 @@
       <div class="sheet-body"></div>
     </div>
   </dialog>
+
+  <!-- Short messages with Undo (app.js toast()); empty until used so screen readers announce it -->
+  <div id="appToast" class="app-toast" role="status" aria-live="polite" inert></div>
 
   <form id="composer" class="composer" autocomplete="off" aria-label="Send a message">
     <label class="sr-only" for="msgInput">Describe the problem</label>

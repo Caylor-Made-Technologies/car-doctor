@@ -1,4 +1,4 @@
-// "Show my mechanic": turns a diagnosis into a short, plain note you can text, email or
+// "Note for the mechanic": turns a diagnosis into a short, plain note you can text, email or
 // read out at the counter. Pure function, no page access, tested in tests/js/share.test.js.
 // It lists what you noticed in your own words, any codes, and the guesses with how sure
 // the app was, so the shop starts from facts instead of a retelling.
@@ -43,7 +43,7 @@
       for (const c of codes.slice(0, 10)) out.push(`- ${line(c.code)}${c.title ? ": " + line(c.title) : ""}`);
     }
     if (info.best && info.best.name) {
-      out.push("", `Car Doctor's best guess: ${line(info.best.name)}${info.best.sure ? ` (${info.best.sure}% match)` : ""}`);
+      out.push("", `Car Doctor's best guess: ${line(info.best.name)}${info.best.sure ? ` (app's confidence: ${info.best.sure}%)` : ""}`);
       const others = (info.others || []).filter((o) => o && o.name);
       if (others.length) out.push(`Also possible: ${others.map((o) => `${line(o.name)}${o.sure ? ` (${o.sure}%)` : ""}`).join(", ")}`);
       if (info.best.check) out.push(`Suggested first check: ${line(info.best.check)}`);

@@ -16,7 +16,7 @@ test("a full note lists the vehicle, what was noticed, codes and guesses", () =>
   assert.match(text, /Vehicle: 2005 Chevrolet Silverado 2500HD, 6\.0L V8, 185,000 miles/);
   assert.match(text, /- when I brake\n/); // spaces tidied
   assert.match(text, /- P0300: Random misfire/);
-  assert.match(text, /best guess: Worn brake pads \(92% match\)/);
+  assert.match(text, /best guess: Worn brake pads \(app's confidence: 92%\)/);
   assert.match(text, /Also possible: Warped rotors \(6%\)/);
   assert.match(text, /Suggested first check: Look at the pads/);
   for (const q of SHOP_QUESTIONS) assert.ok(text.includes(q));

@@ -299,41 +299,60 @@ function icon(name) {
   return svg;
 }
 
-// Today's date as YYYY-MM-DD in the phone's own time zone (not UTC).
 // ---------- Toasts and errors ----------
-// A small message above the tab bar, with an optional button (like Undo).
+// A small message above the tab bar, with an optional button (like Undo). The box is in
+// index.html from the start so screen readers announce it. The timer waits while the
+// toast has focus or a finger/mouse on it, so Undo is never snatched away.
 let toastTimer = 0;
+let toastMs = 0;
 function toast(message, { action = null, onAction = null, long = false } = {}) {
-  let box = document.getElementById("appToast");
-  if (!box) {
-    box = el("div", { id: "appToast", class: "app-toast", role: "status", "aria-live": "polite" });
-    document.body.append(box);
-  }
+  const box = document.getElementById("appToast");
+  if (!box) return;
   clearTimeout(toastTimer);
   box.replaceChildren(el("span", { class: "app-toast-text" }, message),
     action ? el("button", { class: "app-toast-action", type: "button", onclick: () => { hideToast(); onAction(); } }, action) : null);
+  box.inert = false;
   box.classList.remove("show");
   void box.offsetWidth; // restart the slide-in
   box.classList.add("show");
-  toastTimer = setTimeout(hideToast, action || long ? 7000 : 3500);
+  toastMs = action ? 10000 : long ? 7000 : 3500;
+  toastTimer = setTimeout(hideToast, toastMs);
+  if (!box.dataset.wired) {
+    box.dataset.wired = "1";
+    const holdOn = () => clearTimeout(toastTimer);
+    const letGo = () => { clearTimeout(toastTimer); if (box.classList.contains("show")) toastTimer = setTimeout(hideToast, 4000); };
+    box.addEventListener("focusin", holdOn);
+    box.addEventListener("pointerenter", holdOn);
+    box.addEventListener("focusout", letGo);
+    box.addEventListener("pointerleave", letGo);
+  }
 }
 function hideToast() {
   const box = document.getElementById("appToast");
-  if (box) box.classList.remove("show");
+  if (!box) return;
+  clearTimeout(toastTimer);
+  box.classList.remove("show");
+  box.inert = true; // its button leaves the Tab order once it's gone
 }
 
-// Anything unexpected: say so once, with a way out, instead of a frozen screen.
+// Anything unexpected from our own code: say so once, with a way out, instead of a frozen screen.
 let errorShown = false;
 function onAppError(event) {
-  const file = event && event.filename;
-  if (file && !file.startsWith(location.origin)) return; // a browser add-on, not us
+  const ours = (text) => typeof text === "string" && text.includes(location.origin);
+  if (event.type === "unhandledrejection") {
+    const reason = event.reason;
+    if (!reason || !ours(reason.stack)) return; // a browser add-on or a cancelled share, not a broken screen
+  } else if (event.filename && !ours(event.filename)) {
+    return;
+  }
   if (errorShown) return;
   errorShown = true;
-  toast("Something went wrong on this screen. Your saved data is safe.", { action: "Reload", onAction: () => location.reload() });
+  toast("Something went wrong. Tap Reload to fix it. What you saved should still be there.", { action: "Reload", onAction: () => location.reload() });
 }
 window.addEventListener("error", onAppError);
 window.addEventListener("unhandledrejection", onAppError);
 
+// Today's date as YYYY-MM-DD in the phone's own time zone (not UTC).
 function localDate() {
   const d = new Date();
   const pad = (n) => String(n).padStart(2, "0");
@@ -535,7 +554,7 @@ function vehicleName() {
   return [p.year, p.make, p.model].filter(Boolean).join(" ");
 }
 
-function welcome() {
+function resetSession() {
   document.getElementById("chat").replaceChildren();
   session.messages = [];
   session.shown = [];
@@ -548,12 +567,22 @@ function welcome() {
   session.last = null;
   session.askedMore = false;
   stopSound();
-  // "Welcome back! Last time I guessed ... Did I get it right?"
+}
+
+function welcome() {
+  resetSession();
+  // "Welcome back! Last time I guessed ... Did I get it right?" and/or "Pick up where you left off?"
   const checkIn = checkInBubble();
-  if (checkIn) addMsg("bot", checkIn);
-  else {
-    const resume = resumeBubble();
-    if (resume) addMsg("bot", resume);
+  const saved = savedSession();
+  if (checkIn) {
+    addMsg("bot", checkIn);
+    // Same guess: offer to see the full answer again right inside the check-in.
+    if (saved && saved.label === load(KEYS.pending, {}).label) {
+      checkIn.append(el("button", { class: "linklike", type: "button", onclick: () => resumeSession(saved) }, "See that answer again"));
+    }
+  }
+  if (saved && !(checkIn && saved.label === load(KEYS.pending, {}).label)) {
+    addMsg("bot", resumeBubble(saved));
   }
   const name = vehicleName();
   const hello = addMsg("bot",
@@ -600,16 +629,18 @@ function savedSession() {
   if (!(Date.now() - s.at < RESUME_DAYS * 86400000) || !Object.hasOwn(CAUSES, s.label)) return null;
   return s;
 }
-function resumeBubble() {
-  const s = savedSession();
-  if (!s) return null;
+function resumeBubble(s) {
   const box = el("div", { class: "resume" });
   box.append(
     el("p", { class: "lead" }, "Pick up where you left off?"),
     el("p", {}, "Last time: ", el("strong", {}, CAUSES[s.label].name), ` (${prettyAgo(s.at)}).`),
     el("div", { class: "btn-row" },
       el("button", { class: "btn primary", type: "button", onclick: () => resumeSession(s) }, "Show it again"),
-      el("button", { class: "btn", type: "button", onclick: () => { forget(KEYS.session); box.closest(".msg")?.remove(); } }, "Dismiss")));
+      el("button", { class: "btn", type: "button", onclick: () => {
+        forget(KEYS.session);
+        box.closest(".msg")?.remove();
+        document.getElementById("main").focus({ preventScroll: true }); // keep focus in the chat, no keyboard pop-up
+      } }, "Dismiss")));
   return box;
 }
 function prettyAgo(at) {
@@ -623,7 +654,7 @@ function prettyAgo(at) {
 }
 function resumeSession(s) {
   if (!MODEL || session.busy) return;
-  document.getElementById("chat").replaceChildren();
+  resetSession();
   session.messages = s.messages.slice();
   session.shown = s.shown.slice();
   session.excluded = new Set((s.excluded || []).filter((k) => Object.hasOwn(CAUSES, k)));
@@ -665,6 +696,7 @@ async function sendMessage(text, shown) {
   text = text.trim();
   if (!text || !MODEL || session.busy) return;
   session.busy = true;
+  for (const old of document.querySelectorAll("#chat .resume")) old.closest(".msg")?.remove(); // a new problem replaces the old offer
   addMsg("user", shown || text);
   session.messages.push(text);
   session.shown.push(shown || text);
@@ -837,8 +869,8 @@ function showResults(result) {
       el("ol", { class: "checks" }, ...cause.checks.map((c) => el("li", {}, explain(c, seen))))),
     el("div", { class: "share-row" },
       el("button", { class: "btn share-btn", type: "button", onclick: () => openMechanicSheet(best, top, result) },
-        icon("share"), "Show my mechanic"),
-      el("span", { class: "fineprint" }, "A short note with what you noticed, any codes and these guesses, to text or show at the shop.")),
+        icon("share"), "Note for the mechanic"),
+      el("span", { class: "fineprint" }, "What you noticed, any codes and these guesses, to text or show at the shop.")),
     needsPro(cause) ? el("div", { class: "pro-row" },
       el("button", { class: "btn", type: "button", onclick: () => openShopSheet(best.label) }, "📍 Find a mechanic near me"),
       cause.severity === "critical" ? el("button", { class: "btn", type: "button", onclick: openHelpSheet }, "🚨 Roadside help") : null) : null,
@@ -889,7 +921,7 @@ function showResults(result) {
   flashCircuits();
 }
 
-// ---------- Show my mechanic ----------
+// ---------- Note for the mechanic ----------
 function mechanicText(best, top, result) {
   const cause = lookupCause(best.label);
   const guide = Object.hasOwn(GUIDES, best.label) ? GUIDES[best.label] : {};
@@ -909,9 +941,9 @@ function openMechanicSheet(best, top, result) {
   const status = el("p", { class: "hint", role: "status" });
   const canShare = typeof navigator.share === "function";
   sheet.querySelector(".sheet-body").replaceChildren(
-    el("h2", { class: "sheet-title", id: "mechanicTitle" }, "Show my mechanic"),
+    el("h2", { class: "sheet-title", id: "mechanicTitle" }, "Note for the mechanic"),
     el("p", {}, "Text or email this to the shop, or show them this screen. It's only sent if you choose to share it."),
-    el("pre", { class: "note-preview", tabindex: "0", "aria-label": "Note for your mechanic" }, text),
+    el("pre", { class: "note-preview", tabindex: "0", role: "region", "aria-label": "Your note" }, text),
     el("div", { class: "btn-row" },
       canShare ? el("button", { class: "btn primary", type: "button", onclick: async () => {
         try { await navigator.share({ title: "Car Doctor notes", text }); status.textContent = ""; } catch (err) {
@@ -1113,6 +1145,7 @@ function renderLog() {
       icon("log"),
       el("strong", {}, "No repairs logged yet"),
       el("p", {}, "Add oil changes and fixes above, or tap \"That was it\" after a diagnosis to log it automatically.")));
+    backupNudge();
     return;
   }
   list.replaceChildren(...log.map((entry) => el("li", { class: "log-item" },
@@ -1120,23 +1153,33 @@ function renderLog() {
       el("div", { class: "log-meta" }, prettyDate(entry.date) + (entry.mileage ? " · " + Number(entry.mileage).toLocaleString() + " mi" : "")),
       el("p", { class: "log-note" }, entry.note)),
     el("button", { class: "icon-btn bare", type: "button", "aria-label": "Delete entry from " + prettyDate(entry.date), onclick: () => {
-      const before = load(KEYS.log, []);
-      if (!save(KEYS.log, before.filter((e) => e.id !== entry.id))) return;
+      if (!save(KEYS.log, load(KEYS.log, []).filter((e) => e.id !== entry.id))) return;
       renderLog();
-      document.getElementById("logForm").elements.note.focus({ preventScroll: true }); // the button is gone; keep focus nearby
-      toast("Entry deleted.", { action: "Undo", onAction: () => { save(KEYS.log, before); renderLog(); } });
+      // The button is gone: keep focus on the list (no keyboard pop-up hiding the Undo).
+      document.getElementById("logList").focus({ preventScroll: true });
+      toast("Entry deleted.", { action: "Undo", onAction: () => {
+        const now = load(KEYS.log, []);
+        if (!now.some((e) => e.id === entry.id)) save(KEYS.log, [...now, entry].slice(-MAX_SAVED)); // only the deleted one comes back
+        renderLog();
+        document.getElementById("logList").focus({ preventScroll: true });
+      } });
     } }, icon("trash")))));
   backupNudge();
 }
 
 // After a few log entries, a gentle reminder that the log only lives on this phone.
 function backupNudge() {
-  const list = document.getElementById("logList");
+  const spot = document.getElementById("backupNudge");
   const last = load(KEYS.lastBackup, 0);
+  spot.replaceChildren();
   if (load(KEYS.log, []).length < 3 || Date.now() - last < 60 * 86400000) return;
-  list.append(el("li", { class: "backup-nudge" },
+  spot.append(el("div", { class: "backup-nudge" },
     el("p", {}, el("strong", {}, "Keep your log safe. "), last ? "It's been a while since your last backup." : "It only lives on this phone. A backup file keeps it if you clear your browser or get a new phone."),
-    el("button", { class: "btn", type: "button", onclick: () => { showTab("vehicle"); document.getElementById("backupTitle").scrollIntoView({ block: "start" }); } }, "Back up now")));
+    el("button", { class: "btn", type: "button", onclick: () => {
+      showTab("vehicle");
+      document.getElementById("backupTitle").scrollIntoView({ block: "start" });
+      document.getElementById("saveBackup").focus({ preventScroll: true });
+    } }, "Back up now")));
 }
 
 // ---------- Reminders ----------
@@ -1378,9 +1421,7 @@ function renderBackup() {
   const parts = [c.vehicle ? "your vehicle" : "", plural(c.log, "log entry", "log entries"), plural(c.reminders, "reminder", "reminders")].filter(Boolean);
   info.textContent = (parts.length ? `On this phone: ${parts.join(", ")}. ` : "Nothing saved yet. ") +
     (last ? `Last backup: ${new Date(last).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}.` : "No backup yet.");
-  let canUndo = false;
-  try { canUndo = localStorage.getItem(B.BEFORE_RESTORE) != null; } catch (err) { canUndo = false; }
-  undo.hidden = !canUndo;
+  undo.hidden = !B.undoInfo(localStorage); // also drops an undo copy older than a day
 }
 function plural(n, one, many) {
   return n ? `${n} ${n === 1 ? one : many}` : "";
@@ -1395,8 +1436,7 @@ function refreshAfterRestore() {
   renderTraining();
   renderReminders();
   if (typeof renderRoadside === "function") renderRoadside();
-  if (typeof renderMyIssues === "function") renderMyIssues();
-  if (typeof renderMyTech === "function") renderMyTech();
+  if (typeof VEHICLES !== "undefined" && VEHICLES) { renderMyIssues(); renderMyTech(); } // only once the vehicle list has loaded
   document.getElementById("logForm").elements.mileage.value = load(KEYS.profile, {}).mileage || "";
   renderBackup();
 }
@@ -1452,13 +1492,19 @@ function setupBackup() {
     const has = [c.vehicle ? "a vehicle" : "", plural(c.log, "log entry", "log entries"), plural(c.reminders, "reminder", "reminders")].filter(Boolean).join(", ") || "settings";
     const when = check.exportedAt ? ` from ${new Date(check.exportedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}` : "";
     if (!confirm(`Replace what's on this phone with this backup${when}? It has ${has}. You can undo right after.`)) { status.textContent = "Nothing changed."; return; }
-    if (!B.restoreBackup(localStorage, check.data)) { status.textContent = "Couldn't restore: this phone's storage may be full."; return; }
+    if (!B.restoreBackup(localStorage, check.data)) {
+      refreshAfterRestore();
+      status.textContent = "Couldn't restore: this phone's storage may be full. Nothing was changed.";
+      return;
+    }
     refreshAfterRestore();
-    status.textContent = "Restored ✓";
+    status.textContent = "";
     toast("Backup restored.", { action: "Undo", onAction: undoRestore });
   });
 
-  document.getElementById("undoRestore").addEventListener("click", undoRestore);
+  document.getElementById("undoRestore").addEventListener("click", () => {
+    if (confirm("Put back what was on this phone before the last restore? Anything added since then will be replaced.")) undoRestore();
+  });
   renderBackup();
 }
 
