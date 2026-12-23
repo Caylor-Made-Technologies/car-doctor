@@ -1,0 +1,47 @@
+# On every pull request: the same checks the deploy runs, plus the unit tests.
+# Nothing is published from here; only a push to main deploys.
+name: Test
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Unit tests (saved data, backups, mechanic note, engine bay map)
+        run: node --test tests/js/*.test.js
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Python packages
+        run: pip install -r requirements.txt
+
+      - name: Build the vehicle problem list
+        run: python model/build_vehicles.py
+
+      - name: Build the service specs
+        run: python model/build_specs.py
+
+      - name: Train the model
+        run: python model/train.py
+
+      - name: Run consistency checks
+        run: python tests/check.py

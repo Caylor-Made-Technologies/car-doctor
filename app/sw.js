@@ -1,8 +1,10 @@
 // Car Doctor service worker: network first, cache fallback, so you get
 // updates when online and the app still works offline.
 // Bump VERSION whenever app files change so old caches get cleared.
-const VERSION = "v21";
+const VERSION = "v22";
 const CACHE = "car-doctor-" + VERSION;
+const SLOW_MS = 3500; // how long the page waits for the network before using the saved copy
+let savedPageAt = 0; // when the saved page was last used because the network was slow
 // The 3D engine bay (3d/engine-bay.js) is not precached: weak phones never use it, and it is cached
 // the first time it loads. Offline before that, the flat drawing is shown instead.
 const FILES = [
@@ -13,6 +15,8 @@ const FILES = [
   "style.css",
   "migrate.js",
   "parts.js",
+  "backup.js",
+  "share.js",
   "bay.js",
   "app.js",
   "features.js",
@@ -67,15 +71,40 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  event.respondWith(
-    fetch(req)
-      .then((res) => {
-        if (res.ok) {
-          const copy = res.clone();
-          caches.open(CACHE).then((cache) => cache.put(req, copy));
-        }
-        return res;
-      })
-      .catch(() => caches.match(req).then((hit) => hit || (req.mode === "navigate" ? caches.match("index.html") : undefined))
-        .then((hit) => hit || Response.error())));
+  const fromCache = () => caches.match(req).then((hit) => hit || (req.mode === "navigate" ? caches.match("index.html") : undefined))
+    .catch(() => undefined);
+  const network = fetch(req).then((res) => {
+    if (res.ok) {
+      const copy = res.clone();
+      caches.open(CACHE).then((cache) => cache.put(req, copy)).catch(() => {});
+    }
+    return res;
+  });
+  event.waitUntil(network.catch(() => {}));
+
+  // The page itself: network first, so you get updates. But on weak signal (one bar at the
+  // roadside) don't leave the screen blank: after a few seconds, open the saved copy and let
+  // the download finish in the background for next time.
+  if (req.mode === "navigate") {
+    let usedSaved = false;
+    const slow = new Promise((resolve) => setTimeout(resolve, SLOW_MS))
+      .then(() => fromCache())
+      .then((hit) => { if (hit) usedSaved = true; return hit || network.catch(() => undefined); });
+    event.respondWith(
+      Promise.race([network.catch(() => fromCache().then((hit) => { if (hit) usedSaved = true; return hit; })), slow])
+        .then((res) => {
+          // Remember the saved page was used, so its files come from the same saved set below.
+          if (usedSaved) savedPageAt = Date.now();
+          return res || Response.error();
+        }));
+    return;
+  }
+
+  // Everything else. Right after the saved page was opened, use the saved files too, so an
+  // old page never runs with half-new scripts. Otherwise network first, saved copy if offline.
+  if (Date.now() - savedPageAt < 30000) {
+    event.respondWith(fromCache().then((hit) => hit || network).catch(() => Response.error()));
+    return;
+  }
+  event.respondWith(network.catch(() => fromCache()).then((res) => res || Response.error()));
 });

@@ -206,6 +206,8 @@ const KEYS = {
   pending: "cardoctor.lastGuess",
   installHint: "cardoctor.installHint",
   state: "cardoctor.state",
+  session: "cardoctor.session", // the last diagnosis, so closing the app doesn't lose it
+  lastBackup: "cardoctor.lastBackup",
 };
 
 // Reads saved data. If it's missing, damaged, or the wrong shape (say, from
@@ -228,10 +230,27 @@ const MAX_SAVED = 1000; // newest entries kept, so storage never fills up
 function save(key, value) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
+    if (key === KEYS.profile || key === KEYS.log || key === KEYS.reminders) keepDataSafe();
     return true;
   } catch (err) {
+    // Usually the phone's storage is full. Say so instead of failing quietly.
+    if (typeof toast === "function") toast("Couldn't save that: this phone's storage may be full. Free up some space, then try again.", { long: true });
     return false;
   }
+}
+
+// Ask the browser not to clear Car Doctor's data on its own (it can when space runs low,
+// or when a site hasn't been opened for a while). Asked once, the first time something
+// worth keeping is saved. The browser decides; most just say yes or no quietly.
+let askedToKeep = false;
+function keepDataSafe() {
+  if (askedToKeep) return;
+  askedToKeep = true;
+  try {
+    if (navigator.storage && navigator.storage.persist) {
+      navigator.storage.persisted().then((yes) => (yes ? true : navigator.storage.persist())).catch(() => {});
+    }
+  } catch (err) { /* not supported: backups still work */ }
 }
 
 function forget(key) {
@@ -279,6 +298,59 @@ function icon(name) {
   svg.append(use);
   return svg;
 }
+
+// ---------- Toasts and errors ----------
+// A small message above the tab bar, with an optional button (like Undo). The box is in
+// index.html from the start so screen readers announce it. The timer waits while the
+// toast has focus or a finger/mouse on it, so Undo is never snatched away.
+let toastTimer = 0;
+let toastMs = 0;
+function toast(message, { action = null, onAction = null, long = false } = {}) {
+  const box = document.getElementById("appToast");
+  if (!box) return;
+  clearTimeout(toastTimer);
+  box.replaceChildren(el("span", { class: "app-toast-text" }, message),
+    action ? el("button", { class: "app-toast-action", type: "button", onclick: () => { hideToast(); onAction(); } }, action) : null);
+  box.inert = false;
+  box.classList.remove("show");
+  void box.offsetWidth; // restart the slide-in
+  box.classList.add("show");
+  toastMs = action ? 10000 : long ? 7000 : 3500;
+  toastTimer = setTimeout(hideToast, toastMs);
+  if (!box.dataset.wired) {
+    box.dataset.wired = "1";
+    const holdOn = () => clearTimeout(toastTimer);
+    const letGo = () => { clearTimeout(toastTimer); if (box.classList.contains("show")) toastTimer = setTimeout(hideToast, 4000); };
+    box.addEventListener("focusin", holdOn);
+    box.addEventListener("pointerenter", holdOn);
+    box.addEventListener("focusout", letGo);
+    box.addEventListener("pointerleave", letGo);
+  }
+}
+function hideToast() {
+  const box = document.getElementById("appToast");
+  if (!box) return;
+  clearTimeout(toastTimer);
+  box.classList.remove("show");
+  box.inert = true; // its button leaves the Tab order once it's gone
+}
+
+// Anything unexpected from our own code: say so once, with a way out, instead of a frozen screen.
+let errorShown = false;
+function onAppError(event) {
+  const ours = (text) => typeof text === "string" && text.includes(location.origin);
+  if (event.type === "unhandledrejection") {
+    const reason = event.reason;
+    if (!reason || !ours(reason.stack)) return; // a browser add-on or a cancelled share, not a broken screen
+  } else if (event.filename && !ours(event.filename)) {
+    return;
+  }
+  if (errorShown) return;
+  errorShown = true;
+  toast("Something went wrong. Tap Reload to fix it. What you saved should still be there.", { action: "Reload", onAction: () => location.reload() });
+}
+window.addEventListener("error", onAppError);
+window.addEventListener("unhandledrejection", onAppError);
 
 // Today's date as YYYY-MM-DD in the phone's own time zone (not UTC).
 function localDate() {
@@ -482,7 +554,7 @@ function vehicleName() {
   return [p.year, p.make, p.model].filter(Boolean).join(" ");
 }
 
-function welcome() {
+function resetSession() {
   document.getElementById("chat").replaceChildren();
   session.messages = [];
   session.shown = [];
@@ -495,9 +567,23 @@ function welcome() {
   session.last = null;
   session.askedMore = false;
   stopSound();
-  // "Welcome back! Last time I guessed ... Did I get it right?"
+}
+
+function welcome() {
+  resetSession();
+  // "Welcome back! Last time I guessed ... Did I get it right?" and/or "Pick up where you left off?"
   const checkIn = checkInBubble();
-  if (checkIn) addMsg("bot", checkIn);
+  const saved = savedSession();
+  if (checkIn) {
+    addMsg("bot", checkIn);
+    // Same guess: offer to see the full answer again right inside the check-in.
+    if (saved && saved.label === load(KEYS.pending, {}).label) {
+      checkIn.append(el("button", { class: "linklike", type: "button", onclick: () => resumeSession(saved) }, "See that answer again"));
+    }
+  }
+  if (saved && !(checkIn && saved.label === load(KEYS.pending, {}).label)) {
+    addMsg("bot", resumeBubble(saved));
+  }
   const name = vehicleName();
   const hello = addMsg("bot",
     el("p", { class: "lead" }, name ? `What's going on with your ${name}?` : "What's going on with your vehicle?"),
@@ -515,6 +601,67 @@ function welcome() {
   installHint();
   // Start at the very top so the greeting isn't cut off under the header.
   requestAnimationFrame(() => { document.getElementById("main").scrollTop = 0; });
+}
+
+// "New problem": start fresh and stop offering to pick the old one back up.
+function startOver() {
+  forget(KEYS.session);
+  welcome();
+}
+
+// ---------- Pick up where you left off ----------
+// The last diagnosis is kept (words only) so closing the app, a call, or a reload
+// doesn't lose it. Kept for a week, until "That was it" or "New problem".
+const RESUME_DAYS = 7;
+function keepSession() {
+  save(KEYS.session, {
+    messages: session.messages.slice(-12),
+    shown: session.shown.slice(-12),
+    excluded: [...session.excluded].slice(-12),
+    label: session.last,
+    at: Date.now(),
+  });
+}
+function savedSession() {
+  const s = load(KEYS.session, null);
+  const strings = (a) => Array.isArray(a) && a.every((x) => typeof x === "string" && x.length <= 600);
+  if (!s || !strings(s.messages) || !s.messages.length || !strings(s.shown) || !strings(s.excluded || [])) return null;
+  if (!(Date.now() - s.at < RESUME_DAYS * 86400000) || !Object.hasOwn(CAUSES, s.label)) return null;
+  return s;
+}
+function resumeBubble(s) {
+  const box = el("div", { class: "resume" });
+  box.append(
+    el("p", { class: "lead" }, "Pick up where you left off?"),
+    el("p", {}, "Last time: ", el("strong", {}, CAUSES[s.label].name), ` (${prettyAgo(s.at)}).`),
+    el("div", { class: "btn-row" },
+      el("button", { class: "btn primary", type: "button", onclick: () => resumeSession(s) }, "Show it again"),
+      el("button", { class: "btn", type: "button", onclick: () => {
+        forget(KEYS.session);
+        box.closest(".msg")?.remove();
+        document.getElementById("main").focus({ preventScroll: true }); // keep focus in the chat, no keyboard pop-up
+      } }, "Dismiss")));
+  return box;
+}
+function prettyAgo(at) {
+  const mins = Math.round((Date.now() - at) / 60000);
+  if (mins < 2) return "just now";
+  if (mins < 60) return `${mins} minutes ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return hours === 1 ? "an hour ago" : `${hours} hours ago`;
+  const days = Math.round(hours / 24);
+  return days === 1 ? "yesterday" : `${days} days ago`;
+}
+function resumeSession(s) {
+  if (!MODEL || session.busy) return;
+  resetSession();
+  session.messages = s.messages.slice();
+  session.shown = s.shown.slice();
+  session.excluded = new Set((s.excluded || []).filter((k) => Object.hasOwn(CAUSES, k)));
+  session.skipQuestions = true; // they already answered; go straight to the result
+  session.askedMore = true;
+  for (const said of session.shown) addMsg("user", said);
+  showResults(predict(sessionText(), computeBoosts()));
 }
 
 // Shows the "thinking" dots, then removes them.
@@ -549,6 +696,7 @@ async function sendMessage(text, shown) {
   text = text.trim();
   if (!text || !MODEL || session.busy) return;
   session.busy = true;
+  for (const old of document.querySelectorAll("#chat .resume")) old.closest(".msg")?.remove(); // a new problem replaces the old offer
   addMsg("user", shown || text);
   session.messages.push(text);
   session.shown.push(shown || text);
@@ -719,6 +867,10 @@ function showResults(result) {
       el("summary", {}, `For DIYers: ${cause.checks.length} things to check`),
       el("p", { class: "summary" }, explain(cause.summary, seen)),
       el("ol", { class: "checks" }, ...cause.checks.map((c) => el("li", {}, explain(c, seen))))),
+    el("div", { class: "share-row" },
+      el("button", { class: "btn share-btn", type: "button", onclick: () => openMechanicSheet(best, top, result) },
+        icon("share"), "Note for the mechanic"),
+      el("span", { class: "fineprint" }, "What you noticed, any codes and these guesses, to text or show at the shop.")),
     needsPro(cause) ? el("div", { class: "pro-row" },
       el("button", { class: "btn", type: "button", onclick: () => openShopSheet(best.label) }, "📍 Find a mechanic near me"),
       cause.severity === "critical" ? el("button", { class: "btn", type: "button", onclick: openHelpSheet }, "🚨 Roadside help") : null) : null,
@@ -758,14 +910,51 @@ function showResults(result) {
   card.append(el("div", { class: "actions" },
     el("button", { class: "btn primary", type: "button", onclick: () => confirmCause(best.label, card) }, "✔ That was it"),
     el("button", { class: "btn", type: "button", onclick: () => ruleOut(best.label, card) }, "✖ Not that"),
-    el("button", { class: "btn wide", type: "button", onclick: welcome }, "New problem"),
+    el("button", { class: "btn wide", type: "button", onclick: startOver }, "New problem"),
     el("button", { class: "linklike wide", type: "button", onclick: () => pickOther(card) }, "I already know what it was")));
 
   addMsg("result", card);
   session.resultNode = card;
   session.last = best.label;
+  keepSession();
   rememberGuess(best.label); // so we can check in next time
   flashCircuits();
+}
+
+// ---------- Note for the mechanic ----------
+function mechanicText(best, top, result) {
+  const cause = lookupCause(best.label);
+  const guide = Object.hasOwn(GUIDES, best.label) ? GUIDES[best.label] : {};
+  return window.CarDoctorShare.mechanicNote({
+    vehicle: load(KEYS.profile, {}),
+    said: session.shown,
+    codes: findCodes(sessionText()).map((code) => ({ code, title: CODES[code] ? CODES[code].title : decodeCode(code) })),
+    best: { name: cause.name, sure: percent(best.prob, result.known), drive: cause.drive, check: guide.confirm },
+    others: top.slice(1).map((g) => ({ name: lookupCause(g.label).name, sure: percent(g.prob, result.known) })),
+    date: new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
+  });
+}
+
+function openMechanicSheet(best, top, result) {
+  const sheet = document.getElementById("mechanicSheet");
+  const text = mechanicText(best, top, result);
+  const status = el("p", { class: "hint", role: "status" });
+  const canShare = typeof navigator.share === "function";
+  sheet.querySelector(".sheet-body").replaceChildren(
+    el("h2", { class: "sheet-title", id: "mechanicTitle" }, "Note for the mechanic"),
+    el("p", {}, "Text or email this to the shop, or show them this screen. It's only sent if you choose to share it."),
+    el("pre", { class: "note-preview", tabindex: "0", role: "region", "aria-label": "Your note" }, text),
+    el("div", { class: "btn-row" },
+      canShare ? el("button", { class: "btn primary", type: "button", onclick: async () => {
+        try { await navigator.share({ title: "Car Doctor notes", text }); status.textContent = ""; } catch (err) {
+          if (err && err.name !== "AbortError") status.textContent = "Couldn't open sharing. Tap Copy instead.";
+        }
+      } }, icon("share"), "Share") : null,
+      el("button", { class: canShare ? "btn" : "btn primary", type: "button", onclick: async () => {
+        status.textContent = (await copyText(text)) ? "Copied. Paste it into a text or email to your mechanic." : "Couldn't copy on this browser. Press and hold the note to select it.";
+      } }, "Copy")),
+    status);
+  openSheet(sheet);
 }
 
 function addTraining(label, text = sessionText()) {
@@ -778,13 +967,14 @@ function addTraining(label, text = sessionText()) {
 function confirmCause(label, card) {
   celebrate(card);
   clearGuess();
+  forget(KEYS.session);
   addTraining(label);
   session.done = true;
   const profile = load(KEYS.profile, {});
   addLogEntry({ date: localDate(), mileage: profile.mileage || "", note: `${lookupCause(label).name}: ${sessionText()}` });
   card.querySelector(".actions").remove();
   addMsg("bot", el("p", {}, "Yay! 🎉 Saved to your repair log, and I'll remember it for next time."),
-    chipRow(["New problem", "Open my log"], (pick) => (pick === "New problem" ? welcome() : showTab("log"))));
+    chipRow(["New problem", "Open my log"], (pick) => (pick === "New problem" ? startOver() : showTab("log"))));
 }
 
 // "Not that": rule it out and think again, instead of repeating the guess.
@@ -815,12 +1005,13 @@ function pickOther(card) {
     if (!select.value) { select.focus(); return; }
     addTraining(select.value);
     clearGuess();
+    forget(KEYS.session);
     session.done = true;
     actions.remove();
     addMsg("bot", el("p", {}, `Got it: ${CAUSES[select.value].name}. Saved as a training example.`),
-      chipRow(["New problem"], welcome));
+      chipRow(["New problem"], startOver));
   } }, "Save");
-  actions.replaceChildren(select, saveBtn, el("button", { class: "btn", type: "button", onclick: welcome }, "New problem"));
+  actions.replaceChildren(select, saveBtn, el("button", { class: "btn", type: "button", onclick: startOver }, "New problem"));
   select.focus();
 }
 
@@ -954,6 +1145,7 @@ function renderLog() {
       icon("log"),
       el("strong", {}, "No repairs logged yet"),
       el("p", {}, "Add oil changes and fixes above, or tap \"That was it\" after a diagnosis to log it automatically.")));
+    backupNudge();
     return;
   }
   list.replaceChildren(...log.map((entry) => el("li", { class: "log-item" },
@@ -961,10 +1153,33 @@ function renderLog() {
       el("div", { class: "log-meta" }, prettyDate(entry.date) + (entry.mileage ? " · " + Number(entry.mileage).toLocaleString() + " mi" : "")),
       el("p", { class: "log-note" }, entry.note)),
     el("button", { class: "icon-btn bare", type: "button", "aria-label": "Delete entry from " + prettyDate(entry.date), onclick: () => {
-      if (!confirm("Delete this repair log entry?")) return;
-      save(KEYS.log, load(KEYS.log, []).filter((e) => e.id !== entry.id));
+      if (!save(KEYS.log, load(KEYS.log, []).filter((e) => e.id !== entry.id))) return;
       renderLog();
+      // The button is gone: keep focus on the list (no keyboard pop-up hiding the Undo).
+      document.getElementById("logList").focus({ preventScroll: true });
+      toast("Entry deleted.", { action: "Undo", onAction: () => {
+        const now = load(KEYS.log, []);
+        if (!now.some((e) => e.id === entry.id)) save(KEYS.log, [...now, entry].slice(-MAX_SAVED)); // only the deleted one comes back
+        renderLog();
+        document.getElementById("logList").focus({ preventScroll: true });
+      } });
     } }, icon("trash")))));
+  backupNudge();
+}
+
+// After a few log entries, a gentle reminder that the log only lives on this phone.
+function backupNudge() {
+  const spot = document.getElementById("backupNudge");
+  const last = load(KEYS.lastBackup, 0);
+  spot.replaceChildren();
+  if (load(KEYS.log, []).length < 3 || Date.now() - last < 60 * 86400000) return;
+  spot.append(el("div", { class: "backup-nudge" },
+    el("p", {}, el("strong", {}, "Keep your log safe. "), last ? "It's been a while since your last backup." : "It only lives on this phone. A backup file keeps it if you clear your browser or get a new phone."),
+    el("button", { class: "btn", type: "button", onclick: () => {
+      showTab("vehicle");
+      document.getElementById("backupTitle").scrollIntoView({ block: "start" });
+      document.getElementById("saveBackup").focus({ preventScroll: true });
+    } }, "Back up now")));
 }
 
 // ---------- Reminders ----------
@@ -1195,6 +1410,112 @@ async function copyText(text) {
   }
 }
 
+// ---------- Backup and restore ----------
+function renderBackup() {
+  const B = window.CarDoctorBackup;
+  const info = document.getElementById("backupInfo");
+  const undo = document.getElementById("undoRestore");
+  if (!B || !info) return;
+  const c = B.counts(B.buildBackup(localStorage).data);
+  const last = load(KEYS.lastBackup, 0);
+  const parts = [c.vehicle ? "your vehicle" : "", plural(c.log, "log entry", "log entries"), plural(c.reminders, "reminder", "reminders")].filter(Boolean);
+  info.textContent = (parts.length ? `On this phone: ${parts.join(", ")}. ` : "Nothing saved yet. ") +
+    (last ? `Last backup: ${new Date(last).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}.` : "No backup yet.");
+  undo.hidden = !B.undoInfo(localStorage); // also drops an undo copy older than a day
+}
+function plural(n, one, many) {
+  return n ? `${n} ${n === 1 ? one : many}` : "";
+}
+
+function refreshAfterRestore() {
+  let theme = "dark";
+  try { theme = localStorage.getItem(KEYS.theme) === "light" ? "light" : "dark"; } catch (err) { /* private mode */ }
+  applyTheme(theme);
+  renderProfile();
+  renderLog();
+  renderTraining();
+  renderReminders();
+  if (typeof renderRoadside === "function") renderRoadside();
+  if (typeof VEHICLES !== "undefined" && VEHICLES) { renderMyIssues(); renderMyTech(); } // only once the vehicle list has loaded
+  document.getElementById("logForm").elements.mileage.value = load(KEYS.profile, {}).mileage || "";
+  renderBackup();
+}
+
+function setupBackup() {
+  const B = window.CarDoctorBackup;
+  const status = document.getElementById("backupStatus");
+  const fileInput = document.getElementById("restoreFile");
+  if (!B) return;
+
+  document.getElementById("saveBackup").addEventListener("click", async () => {
+    const text = JSON.stringify(B.buildBackup(localStorage), null, 1);
+    const name = B.fileName();
+    const blob = new Blob([text], { type: "application/json" });
+    let file = null;
+    try { file = new File([blob], name, { type: "application/json" }); } catch (err) { file = null; }
+    // Phones: the share sheet has "Save to Files" (iPhone) or Drive/Downloads (Android).
+    if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: "Car Doctor backup" });
+        save(KEYS.lastBackup, Date.now());
+        status.textContent = "Backup saved. Keep it somewhere safe, like Files, iCloud Drive or Google Drive.";
+        renderBackup();
+        renderLog();
+        return;
+      } catch (err) {
+        if (err && err.name === "AbortError") { status.textContent = "Backup not saved."; return; }
+        // Sharing failed for another reason: fall back to a download.
+      }
+    }
+    const url = URL.createObjectURL(blob);
+    const link = el("a", { href: url, download: name, class: "sr-only" }, "Download");
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    save(KEYS.lastBackup, Date.now());
+    status.textContent = `Backup downloaded as ${name}. Keep it somewhere safe.`;
+    renderBackup();
+    renderLog();
+  });
+
+  fileInput.addEventListener("change", async () => {
+    const file = fileInput.files && fileInput.files[0];
+    fileInput.value = ""; // so picking the same file again still works
+    if (!file) return;
+    if (file.size > B.MAX_FILE) { status.textContent = "That file is too big to be a Car Doctor backup."; return; }
+    let parsed;
+    try { parsed = JSON.parse(await file.text()); } catch (err) { status.textContent = "That file isn't a Car Doctor backup."; return; }
+    const check = B.validateBackup(parsed);
+    if (!check.ok) { status.textContent = check.error; return; }
+    const c = check.counts;
+    const has = [c.vehicle ? "a vehicle" : "", plural(c.log, "log entry", "log entries"), plural(c.reminders, "reminder", "reminders")].filter(Boolean).join(", ") || "settings";
+    const when = check.exportedAt ? ` from ${new Date(check.exportedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}` : "";
+    if (!confirm(`Replace what's on this phone with this backup${when}? It has ${has}. You can undo right after.`)) { status.textContent = "Nothing changed."; return; }
+    if (!B.restoreBackup(localStorage, check.data)) {
+      refreshAfterRestore();
+      status.textContent = "Couldn't restore: this phone's storage may be full. Nothing was changed.";
+      return;
+    }
+    refreshAfterRestore();
+    status.textContent = "";
+    toast("Backup restored.", { action: "Undo", onAction: undoRestore });
+  });
+
+  document.getElementById("undoRestore").addEventListener("click", () => {
+    if (confirm("Put back what was on this phone before the last restore? Anything added since then will be replaced.")) undoRestore();
+  });
+  renderBackup();
+}
+
+function undoRestore() {
+  const B = window.CarDoctorBackup;
+  const status = document.getElementById("backupStatus");
+  if (!B.undoRestore(localStorage)) { status.textContent = "Nothing to undo."; renderBackup(); return; }
+  refreshAfterRestore();
+  status.textContent = "Restore undone. Your earlier data is back.";
+}
+
 // ---------- Start up ----------
 function wireUp() {
   const tabs = [...document.querySelectorAll(".tabbar button")];
@@ -1206,6 +1527,8 @@ function wireUp() {
       const n = TAB_ORDER.length;
       if (e.key === "ArrowRight") showTab(TAB_ORDER[(i + 1) % n], { focus: true });
       if (e.key === "ArrowLeft") showTab(TAB_ORDER[(i + n - 1) % n], { focus: true });
+      if (e.key === "Home") { e.preventDefault(); showTab(TAB_ORDER[0], { focus: true }); }
+      if (e.key === "End") { e.preventDefault(); showTab(TAB_ORDER[n - 1], { focus: true }); }
     });
   }
 
@@ -1324,9 +1647,11 @@ function wireUp() {
   });
 
   document.getElementById("deleteAll").addEventListener("click", () => {
-    if (!confirm("Delete your vehicle, repair log and training examples from this phone? This can't be undone.")) return;
+    if (!confirm("Delete your vehicle, repair log, reminders and saved answers from this phone? This can't be undone. (A backup file you saved stays where you saved it.)")) return;
     for (const key of Object.values(KEYS)) forget(key);
     forget("cardoctor.backup.v1"); // the copy kept when saved data was upgraded
+    forget(window.CarDoctorBackup ? window.CarDoctorBackup.BEFORE_RESTORE : "cardoctor.beforeRestore");
+    renderBackup();
     if (window.CarDoctorBay) window.CarDoctorBay.disposeBay();
     applyTheme("dark");
     renderProfile();
@@ -1334,7 +1659,7 @@ function wireUp() {
     renderTraining();
     renderReminders();
     renderRoadside();
-    welcome();
+    startOver();
     status.textContent = "";
     alert("All Car Doctor data on this phone was deleted.");
   });
@@ -1350,16 +1675,25 @@ async function init() {
   renderProfile();
   renderLog();
   renderTraining();
+  setupBackup();
+  // Pause every animation while the app is in the background (saves battery).
+  const hidden = () => document.documentElement.classList.toggle("is-hidden", document.hidden);
+  document.addEventListener("visibilitychange", hidden);
+  hidden();
   showTab("chat");
 
   const sendBtn = document.getElementById("sendBtn");
   sendBtn.disabled = true;
   try {
-    const [model, causes, codes, glossary, vehicles, guides, specs] = await Promise.all(
-      ["model.json", "causes.json", "codes.json", "glossary.json", "vehicles.json", "guides.json", "specs.json"].map((f) => fetch(f).then((r) => {
-        if (!r.ok) throw new Error(f + " " + r.status);
-        return r.json();
-      })));
+    const getJson = (f) => fetch(f).then((r) => {
+      if (!r.ok) throw new Error(f + " " + r.status);
+      return r.json();
+    });
+    // Repair guides and service specs are extras: if one can't load, diagnosis still works.
+    const extra = (f, fallback) => getJson(f).catch(() => fallback);
+    const [model, causes, codes, glossary, vehicles, guides, specs] = await Promise.all([
+      getJson("model.json"), getJson("causes.json"), getJson("codes.json"), getJson("glossary.json"), getJson("vehicles.json"),
+      extra("guides.json", {}), extra("specs.json", null)]);
     MODEL = model;
     CAUSES = causes;
     CODES = codes;
@@ -1374,7 +1708,8 @@ async function init() {
     lookupCode(document.getElementById("codeInput").value);
   } catch (err) {
     document.getElementById("chat").replaceChildren();
-    addMsg("bot", el("p", {}, "Couldn't load the diagnosis model. Check your connection and reload once; after that it works offline."));
+    addMsg("bot", el("p", {}, "Couldn't load the diagnosis model. Check your connection and reload once; after that it works offline."),
+      el("button", { class: "btn primary", type: "button", onclick: () => location.reload() }, "Reload"));
   }
 
   if ("serviceWorker" in navigator) {

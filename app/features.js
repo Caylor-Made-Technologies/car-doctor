@@ -1261,6 +1261,7 @@ function rememberGuess(label) {
 
 function clearGuess() {
   forget(KEYS.pending);
+  forget(KEYS.session); // answered or dismissed: no need to offer it again
 }
 
 // "Hey, welcome back! Last time I thought ... Did I get it right?"
