@@ -7,7 +7,6 @@
     "build": "node scripts/build.mjs",
     "test": "node --test tests/js/*.test.js",
     "check": "npm run build && npm test && python model/train.py && python tests/check.py",
-    "shots": "node scripts/shots.mjs",
     "e2e": "node tests/e2e/smoke.cjs"
   },
   "devDependencies": {

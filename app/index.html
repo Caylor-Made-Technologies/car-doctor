@@ -24,6 +24,8 @@
   <link rel="stylesheet" href="style.css">
   <script src="migrate.js" defer></script>
   <script src="parts.js" defer></script>
+  <script src="backup.js" defer></script>
+  <script src="share.js" defer></script>
   <script src="app.js" defer></script>
   <script src="sounds.js" defer></script>
   <script src="roadside.js" defer></script>
@@ -52,6 +54,8 @@
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
     <symbol id="i-phone" viewBox="0 0 24 24"><path d="M5 4.5c0-.8.7-1.5 1.5-1.5H9l1.5 4.5-2 1.5a11 11 0 0 0 6 6l1.5-2 4.5 1.5v2.5c0 .8-.7 1.5-1.5 1.5A15.5 15.5 0 0 1 5 4.5z"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 3.5v11M8 7.5l4-4 4 4"/><path d="M7 11H5.5v9.5h13V11H17"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M10 7V5h4v2M6.5 7l1 13h9l1-13"/></symbol>
   </svg>
 
@@ -161,12 +165,29 @@
         <p id="copyStatus" class="hint" role="status"></p>
       </div>
 
+      <h2 class="section-title" id="backupTitle">Back up your data</h2>
+      <div class="card backup-card">
+        <div class="backup-head">
+          <span class="backup-badge" aria-hidden="true"><svg class="icon"><use href="#i-shield"/></svg></span>
+          <p>Your vehicle, repair log and reminders only live on this phone. Save a backup file to keep them if you clear your browser, delete the app, or get a new phone.</p>
+        </div>
+        <p id="backupInfo" class="hint"></p>
+        <div class="btn-row">
+          <button id="saveBackup" class="btn primary" type="button">Save a backup file</button>
+          <label class="btn file-btn">Restore from a file<input id="restoreFile" class="sr-only" type="file" accept="application/json,.json"></label>
+        </div>
+        <button id="undoRestore" class="linklike" type="button" hidden>Undo the last restore</button>
+        <p id="backupStatus" class="hint" role="status"></p>
+        <p class="fineprint">The file stays wherever you put it (Files, iCloud Drive, Google Drive or email). It's never sent to us.</p>
+      </div>
+
       <h2 class="section-title">Privacy &amp; terms</h2>
       <div class="card prose">
         <p><strong>Your data stays on this phone.</strong> Your vehicle, repair log, reminders, and the answers you confirm (so the app can remember them and check in about its last guess) are saved in this browser only. The diagnosis runs on this phone too. Nothing is sent to us or anyone else. No accounts, cookies, ads, analytics or trackers.</p>
         <p>"Find a mechanic" only uses your location if you tap "Use my location". It stays on this phone and is only put into the map link; Apple or Google receives it when you open their map. It's never saved.</p>
         <p>"Look up" by VIN reads the year (and usually the make) right on this phone. To fill in the model and engine, the VIN is sent to the U.S. government's free vehicle decoder (NHTSA, vpic.nhtsa.dot.gov). Nothing else is sent, and the VIN isn't saved.</p>
         <p>Reminders you add to your calendar go to your phone's Calendar app. If you pick "Google Calendar", the reminder's title and date are sent to Google so it can create the event; nothing else is.</p>
+        <p>A backup file or a "Show my mechanic" note is only made when you tap it, and it goes only where you choose to save or share it.</p>
         <p>Delete it any time with the button below, or by clearing this site's data in your browser settings.</p>
         <p><strong>Guidance only.</strong> Car Doctor suggests likely causes from what you type. It can be wrong and is not a professional inspection or repair advice. If something feels unsafe (brakes, steering, overheating, fuel or exhaust smells), don't drive it and have a qualified mechanic check it. Use jack stands, chock the wheels, and let the engine cool before working on it. The app is free, provided as-is, and meant for adults; it isn't directed at children under 13.</p>
         <p class="hint">Made by Caylor Made Technologies · Hereford, TX 79045 · <a href="mailto:jonathoncaylor2@gmail.com">jonathoncaylor2@gmail.com</a> · <a href="https://caylor-made-technologies.pages.dev" rel="noopener">caylor-made-technologies.pages.dev</a></p>
@@ -251,6 +272,14 @@
         <button class="btn" type="button" id="stateSkip">Not now</button>
       </div>
       <p class="hint">You can change it any time in My Vehicle or the Help button.</p>
+    </div>
+  </dialog>
+
+  <!-- Show my mechanic: a note to text or show at the shop (filled in by app.js) -->
+  <dialog id="mechanicSheet" class="sheet" aria-labelledby="mechanicTitle">
+    <div class="sheet-inner">
+      <button class="icon-btn bare sheet-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+      <div class="sheet-body"></div>
     </div>
   </dialog>
 

@@ -407,7 +407,7 @@ textarea.input { resize: vertical; }
 .tabbar button {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
   position: relative;
-  min-height: 54px; font: inherit; font-size: 0.7rem; font-weight: 600;
+  min-height: 54px; font: inherit; font-size: 0.75rem; font-weight: 600;
   color: var(--muted); background: none; border: 0; border-radius: 14px; cursor: pointer;
   transition: color 0.2s, transform 0.15s var(--ease);
 }
@@ -1051,4 +1051,76 @@ body[data-tab="vehicle"] .vehicle-card { display: none; }
   .brand-by { display: none; }
   .help-btn span { display: none; }
   .brand-text { min-width: 0; }
+}
+
+/* ---------- Toast with Undo (app.js toast()) ---------- */
+.app-toast {
+  position: fixed; left: 50%; bottom: calc(var(--safe-bottom) + 136px); z-index: 70;
+  display: flex; align-items: center; gap: 12px;
+  width: max-content; max-width: min(92vw, 440px); padding: 8px 8px 8px 16px; border-radius: 16px;
+  color: var(--text-strong); background: var(--surface-raised); border: 1px solid var(--border-strong);
+  box-shadow: 0 0 0 1px rgb(var(--rgb-accent) / 0.25), 0 12px 36px rgba(0, 0, 0, 0.45), 0 0 24px rgb(var(--rgb-accent) / 0.18);
+  opacity: 0; pointer-events: none; transform: translate(-50%, 24px) scale(0.94);
+  transition: opacity 0.2s var(--ease), transform 0.42s var(--spring);
+}
+.app-toast.show { opacity: 1; pointer-events: auto; transform: translate(-50%, 0) scale(1); }
+.app-toast-text { font-weight: 600; font-size: 0.95rem; padding: 6px 0; }
+.app-toast-action {
+  flex: none; min-height: 44px; padding: 0 14px; border-radius: 12px; border: 0; cursor: pointer;
+  font: inherit; font-weight: 800; color: var(--accent-text); background: var(--accent-soft);
+}
+body[data-tab="chat"] .app-toast { bottom: calc(var(--safe-bottom) + 136px); }
+body:not([data-tab="chat"]) .app-toast { bottom: calc(var(--safe-bottom) + 80px); }
+
+/* ---------- Pick up where you left off ---------- */
+.resume p { margin: 0 0 8px; }
+.resume .btn-row { margin-top: 6px; }
+
+/* ---------- Show my mechanic ---------- */
+.share-row { display: flex; align-items: center; gap: 12px; margin: 14px 0 0; padding: 12px; border-radius: var(--radius-sm);
+  background: linear-gradient(120deg, rgb(var(--rgb-accent) / 0.12), transparent 70%); border: 1px solid rgb(var(--rgb-accent) / 0.28); }
+.share-row .fineprint { margin: 0; }
+.share-btn { flex: none; border-color: rgb(var(--rgb-accent) / 0.55); color: var(--accent-text); }
+.note-preview {
+  margin: 12px 0 0; padding: 14px; max-height: 46vh; overflow: auto;
+  white-space: pre-wrap; word-break: break-word; font: 500 0.9rem/1.5 var(--font-body); color: var(--text);
+  background: var(--surface-sunk, var(--surface-2)); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 24px rgb(var(--rgb-accent) / 0.06);
+}
+.note-preview:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#mechanicSheet .sheet-title { padding-right: 40px; }
+
+/* ---------- Back up your data: a card with a slowly circling glow ---------- */
+.backup-card { position: relative; overflow: hidden; isolation: isolate; }
+.backup-card::before {
+  content: ""; position: absolute; inset: -60%; z-index: -2;
+  background: conic-gradient(from 0deg, transparent 0 70%, rgb(var(--rgb-accent) / 0.55) 82%, transparent 92%);
+  animation: backup-orbit 9s linear infinite;
+}
+.backup-card::after { content: ""; position: absolute; inset: 1.5px; z-index: -1; border-radius: calc(var(--radius) - 1.5px); background: var(--surface); }
+@keyframes backup-orbit { to { transform: rotate(1turn); } }
+.backup-head { display: flex; gap: 12px; align-items: flex-start; }
+.backup-head p { margin: 0; }
+.backup-badge {
+  flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px;
+  color: var(--accent-text); background: var(--accent-soft); box-shadow: 0 0 18px rgb(var(--rgb-accent) / 0.28);
+}
+.backup-badge .icon { width: 24px; height: 24px; }
+.backup-card .hint { margin: 12px 0 0; }
+.file-btn { cursor: pointer; position: relative; }
+.file-btn:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.backup-nudge {
+  display: grid; gap: 10px; margin-top: 10px; padding: 14px; border-radius: var(--radius);
+  background: linear-gradient(120deg, rgb(var(--rgb-accent) / 0.14), var(--surface) 75%); border: 1px solid rgb(var(--rgb-accent) / 0.35);
+}
+.backup-nudge p { margin: 0; }
+.backup-nudge .btn { justify-self: start; }
+
+/* Nothing animates while the app is in the background (battery). */
+.is-hidden *, .is-hidden *::before, .is-hidden *::after { animation-play-state: paused !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .backup-card::before { animation: none; background: none; }
+  .backup-card { border-color: rgb(var(--rgb-accent) / 0.45); }
+  .app-toast { transition: none; }
 }

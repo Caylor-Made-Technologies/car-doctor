@@ -1,8 +1,9 @@
 // Car Doctor service worker: network first, cache fallback, so you get
 // updates when online and the app still works offline.
 // Bump VERSION whenever app files change so old caches get cleared.
-const VERSION = "v21";
+const VERSION = "v22";
 const CACHE = "car-doctor-" + VERSION;
+const SLOW_MS = 3500; // how long to wait for the network before using the saved copy
 // The 3D engine bay (3d/engine-bay.js) is not precached: weak phones never use it, and it is cached
 // the first time it loads. Offline before that, the flat drawing is shown instead.
 const FILES = [
@@ -13,6 +14,8 @@ const FILES = [
   "style.css",
   "migrate.js",
   "parts.js",
+  "backup.js",
+  "share.js",
   "bay.js",
   "app.js",
   "features.js",
@@ -67,15 +70,22 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Network first, so you get updates. But on weak signal (one bar at the roadside) don't
+  // leave the screen hanging: after a few seconds, answer from the saved copy and let the
+  // download finish in the background for next time.
+  const fromCache = () => caches.match(req).then((hit) => hit || (req.mode === "navigate" ? caches.match("index.html") : undefined));
+  const network = fetch(req).then((res) => {
+    if (res.ok) {
+      const copy = res.clone();
+      caches.open(CACHE).then((cache) => cache.put(req, copy)).catch(() => {});
+    }
+    return res;
+  });
+  event.waitUntil(network.catch(() => {}));
+  const slow = new Promise((resolve) => setTimeout(() => fromCache().then(resolve), SLOW_MS));
   event.respondWith(
-    fetch(req)
-      .then((res) => {
-        if (res.ok) {
-          const copy = res.clone();
-          caches.open(CACHE).then((cache) => cache.put(req, copy));
-        }
-        return res;
-      })
-      .catch(() => caches.match(req).then((hit) => hit || (req.mode === "navigate" ? caches.match("index.html") : undefined))
-        .then((hit) => hit || Response.error())));
+    Promise.race([network.catch(() => fromCache()), slow.then((hit) => hit || network)])
+      .then((res) => res || fromCache())
+      .catch(() => fromCache())
+      .then((res) => res || Response.error()));
 });

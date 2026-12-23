@@ -33,6 +33,13 @@ Live: https://caylor-made-technologies.github.io/car-doctor/
 - **"Can I drive it?" comes first** on every answer, color-coded by how serious it is. The match never shows more than 99%.
 - **Works with no signal.** A note appears when the phone is offline, and a one-time tip shows how to add the app to the home screen.
 
+### Keep it, share it
+- **Show my mechanic:** every answer has a button that turns it into a short note: your vehicle, what you noticed in your own words, any codes, the guesses with how sure it was, the first check, and four questions worth asking any shop (written estimate, old parts back, recalls, is it safe to drive). Share it in a text or email, copy it, or show the screen at the counter. Nothing is sent unless you share it (`app/share.js`).
+- **Pick up where you left off:** the last diagnosis is kept for a week (the words only), so a phone call, a closed app or a reload doesn't lose it. "New problem" or "That was it" clears it.
+- **Back up your data:** My Vehicle → **Save a backup file** puts your vehicle, repair log, reminders and saved answers in one small file (on iPhone the share sheet offers **Save to Files**). **Restore from a file** checks the file, says what's in it, and replaces what's on the phone; **Undo** puts it back. A nudge appears in the Log after 3 entries if you've never backed up (or not for 60 days). The app also asks the browser to keep its data instead of clearing it on its own (`app/backup.js`).
+- **Undo, not "are you sure":** deleting a log entry shows an Undo button instead of a pop-up.
+- **Weak signal:** the app waits at most 3.5 seconds for the network, then opens from its saved copy and updates in the background.
+
 ### Personal touches
 - **Check-in:** next time you open the app (after 30+ minutes) it asks "Last time you said “it won't start” and I guessed a bad starter. Did I get it right?" 👍 / 👎 / 🤷. Answers are saved as training examples and to the repair log automatically. It asks at most twice per guess, and "Don't ask about this one" turns it off.
 - **Memory:** if a new problem sounds like one you confirmed before, it leans toward it and says "This sounds like the bad starter you had on Oct 22."
@@ -118,13 +125,15 @@ model/build_vehicles.py        known problems by vehicle -> app/vehicles.json
 model/problem_rules.py         plain-English signs + fixes for each problem title in us_vehicles.json
 model/make_icons.py            draws the app icons (Pillow)
 tests/check.py                 consistency checks (Python vs browser, data files)
-tests/js/                      unit tests: part lookup, saved-data upgrade (node --test)
+tests/js/                      unit tests: part lookup, saved-data upgrade, backups, mechanic note (node --test)
 tests/e2e/smoke.cjs            browser checks: every tab, 3D + flat, axe, 320 px, offline, upgrade
 tests/fixtures/                saved data written by the v1 app (for the upgrade test)
 caylor-ui/                     shared tokens + components (copied, version in caylor-ui/VERSION)
 src3d/engine-bay.js            the 3D scene source (built into app/3d/)
 app/                           the app (this folder is what gets published)
   migrate.js                   saved-data versions (v1 -> v2), runs before anything reads
+  backup.js                    backup file: build, check, restore, undo (no page code, tested in Node)
+  share.js                     "Show my mechanic" note (no page code, tested in Node)
   parts.js                     engine bay parts + diagnosis -> part table
   bay.js                       "Where to look": flat drawing, 3D after first paint
   3d/engine-bay.js             generated: the 3D scene with three.js (npm run build)
@@ -136,14 +145,14 @@ app/                           the app (this folder is what gets published)
   sounds.js                    example noises made with the Web Audio API
   glossary.json                plain-English meanings for tappable words
   theme.js                     applies light/dark before the page draws
-  circuit.svg                  header decoration
   fonts/                       Inter font + its open font license
   causes.json                  info for each problem
   codes.json                   OBD-II code database
   model.json                   made by train.py, never edit by hand
   sw.js                        offline support (service worker)
   manifest.webmanifest, icons/
-.github/workflows/deploy.yml   on push to main: train, test, publish app/
+.github/workflows/deploy.yml   on push to main: unit tests, train, checks, publish app/
+.github/workflows/test.yml     on every pull request: the same tests and checks, nothing published
 ```
 
 ## Put it online (GitHub Pages)
@@ -219,7 +228,7 @@ The 3D scene and the shared styles are generated into `app/` and committed (GitH
 ```bash
 npm ci
 npm run build      # app/3d/engine-bay.js + app/ui/
-npm test           # part lookup + saved-data upgrade
+npm test           # part lookup, saved-data upgrade, backups, mechanic note
 npm run e2e        # browser checks (uses Playwright's Chromium), saves docs/screenshots/after-*.png
 ```
 Add `?3d=1` or `?3d=0` to the URL to force the 3D view or the flat drawing.
@@ -237,6 +246,7 @@ Car Doctor gives **guidance only**. It is not a professional diagnosis, and it c
 
 ## Future ideas
 
+- **Repair cost ranges:** the most-asked-for feature in car app reviews. Only worth adding with a sourced, dated price range per problem (parts and labor), so nothing is made up.
 - **Sound recording:** attach a short recording to repair log entries; later, train a sound classifier on those clips (squeal vs. grind vs. tick).
 - **Bluetooth OBD-II adapter:** read codes and live data (fuel trims, coolant temp, voltage) straight into the app with Web Bluetooth.
 - **Cross-check the vehicle list with NHTSA:** the recall and complaint API (api.nhtsa.gov) could confirm or add problems per model year.
